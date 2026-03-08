@@ -12,13 +12,9 @@
       <h1 class="app-title">Research Shopping App</h1>
       <nav class="nav">
         <a href="{{ url_for('page1_participant') }}"
-           class="{% if request.endpoint == 'page1_participant' %}active{% endif %}">Page 1</a>
-        <a href="{{ url_for('page2_context') }}"
-           class="{% if request.endpoint == 'page2_context' %}active{% endif %}">Page 2</a>
+           class="{% if request.endpoint == 'page1_participant' %}active{% endif %}">Start</a>
         <a href="{{ url_for('page3_shop') }}"
-           class="{% if request.endpoint == 'page3_shop' %}active{% endif %}">Page 3</a>
-        <a href="{{ url_for('page4_feedback') }}"
-           class="{% if request.endpoint == 'page4_feedback' %}active{% endif %}">Page 4</a>
+           class="{% if request.endpoint == 'page3_shop' %}active{% endif %}">Shopping</a>
       </nav>
     </div>
   </header>

@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% block title %}Admin - Data Management{% endblock %}
+
+{% block content %}
+<section class="card">
+  <h2>Admin: Data Management</h2>
+  <p class="muted">Use these tools to export or delete research records.</p>
+
+  <hr>
+
+  <h3>Export</h3>
+  <p>Download an Excel file containing participants, orders, order_items, and products.</p>
+  <a href="{{ url_for('admin_export_excel') }}"><button type="button">Download Excel Export</button></a>
+
+  <hr>
+
+  <h3>Delete a Participant (and their orders)</h3>
+  <form method="POST" action="{{ url_for('admin_delete_participant') }}">
+    <label for="delete_key">Participant Code OR ID Number *</label>
+    <input id="delete_key" name="delete_key" type="text" required placeholder="e.g., P20260307-123456-789 OR A1234567">
+    <button type="submit" class="btn-danger">Delete Participant Data</button>
+  </form>
+
+  <hr>
+
+  <h3>Delete by Date Range</h3>
+  <form method="POST" action="{{ url_for('admin_delete_by_date') }}">
+    <div class="grid-2">
+      <div>
+        <label for="start_date">Start date (YYYY-MM-DD) *</label>
+        <input id="start_date" name="start_date" type="text" required placeholder="2026-03-01">
+      </div>
+      <div>
+        <label for="end_date">End date (YYYY-MM-DD) *</label>
+        <input id="end_date" name="end_date" type="text" required placeholder="2026-03-08">
+      </div>
+    </div>
+    <p class="muted">Deletes participants created within the range and all related orders/items.</p>
+    <button type="submit" class="btn-danger">Delete Records in Range</button>
+  </form>
+
+  <hr>
+
+  <h3>Full Reset (Danger)</h3>
+  <form method="POST" action="{{ url_for('admin_reset_all') }}">
+    <label for="confirm_text">Type exactly: <strong>DELETE ALL</strong></label>
+    <input id="confirm_text" name="confirm_text" type="text" required placeholder="DELETE ALL">
+    <button type="submit" class="btn-danger">Reset Database (Delete Everything)</button>
+  </form>
+
+  <hr>
+
+  <a href="{{ url_for('admin_logout') }}"><button type="button">Logout</button></a>
+</section>
+{% endblock %}

@@ -1,6 +1,5 @@
 import json
 import os
-import re
 import sqlite3
 from datetime import datetime
 from pathlib import Path
@@ -18,6 +17,9 @@ from flask import (
 from dotenv import load_dotenv
 from openpyxl import Workbook
 
+# ----------------------------
+# App setup
+# ----------------------------
 BASE_DIR = Path(__file__).resolve().parent
 INSTANCE_DIR = BASE_DIR / "instance"
 DATA_DIR = BASE_DIR / "data"
@@ -34,7 +36,20 @@ app.config["DATABASE_PATH"] = str(INSTANCE_DIR / "app.db")
 app.config["STARTING_CREDIT"] = 500.0
 app.config["ADMIN_EXPORT_PASSWORD"] = os.getenv("ADMIN_EXPORT_PASSWORD", "admin12345")
 
+# Weather conditions (new set)
+app.config["WEATHER_OPTIONS"] = ["spring", "snow", "rain", "summer"]
 
+# YouTube links (you already replaced these)
+app.config["WEATHER_YOUTUBE"] = {
+    "spring": "https://www.youtube.com/watch?v=dGaNaEpU6uY",
+    "snow": "https://www.youtube.com/watch?v=yamiiGk6aSs",
+    "rain": "https://www.youtube.com/watch?v=N8SUws9L0uw",
+    "summer": "https://www.youtube.com/watch?v=uercaVcv3Lw",
+}
+
+# ----------------------------
+# DB helpers
+# ----------------------------
 def get_db_connection():
     conn = sqlite3.connect(app.config["DATABASE_PATH"])
     conn.row_factory = sqlite3.Row
@@ -45,39 +60,21 @@ def init_db():
     conn = get_db_connection()
     cur = conn.cursor()
 
+    # Participants (V2)
     cur.execute(
         """
         CREATE TABLE IF NOT EXISTS participants (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             participant_code TEXT UNIQUE,
             full_name TEXT NOT NULL,
-            age INTEGER NOT NULL,
-            email TEXT NOT NULL,
-            phone TEXT,
-            gender TEXT,
-            ethnicity TEXT,
-            consent INTEGER NOT NULL DEFAULT 0,
+            id_number TEXT NOT NULL,
+            weather_condition TEXT NOT NULL,
             created_at TEXT NOT NULL
         )
         """
     )
 
-    cur.execute(
-        """
-        CREATE TABLE IF NOT EXISTS context_inputs (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            participant_id INTEGER NOT NULL,
-            temperature REAL,
-            wind_speed REAL,
-            humidity REAL,
-            weather_condition TEXT NOT NULL,
-            mood TEXT,
-            created_at TEXT NOT NULL,
-            FOREIGN KEY (participant_id) REFERENCES participants(id)
-        )
-        """
-    )
-
+    # Products
     cur.execute(
         """
         CREATE TABLE IF NOT EXISTS products (
@@ -93,6 +90,7 @@ def init_db():
         """
     )
 
+    # Orders summary (one per checkout)
     cur.execute(
         """
         CREATE TABLE IF NOT EXISTS orders (
@@ -106,6 +104,7 @@ def init_db():
         """
     )
 
+    # Order items (line items)
     cur.execute(
         """
         CREATE TABLE IF NOT EXISTS order_items (
@@ -117,21 +116,6 @@ def init_db():
             created_at TEXT NOT NULL,
             FOREIGN KEY (order_id) REFERENCES orders(id),
             FOREIGN KEY (product_id) REFERENCES products(id)
-        )
-        """
-    )
-
-    cur.execute(
-        """
-        CREATE TABLE IF NOT EXISTS feedback (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            participant_id INTEGER NOT NULL,
-            liking_score INTEGER,
-            relevance_score INTEGER,
-            ease_of_use_score INTEGER,
-            comments TEXT,
-            created_at TEXT NOT NULL,
-            FOREIGN KEY (participant_id) REFERENCES participants(id)
         )
         """
     )
@@ -193,8 +177,15 @@ def ensure_db_ready():
     seed_products_from_json()
 
 
+# ----------------------------
+# Utilities
+# ----------------------------
 def generate_participant_code() -> str:
     return "P" + datetime.utcnow().strftime("%Y%m%d-%H%M%S-%f")[:-3]
+
+
+def clean_text(value: str, max_len: int = 255) -> str:
+    return (value or "").strip()[:max_len]
 
 
 def to_int(value, default=None):
@@ -204,19 +195,12 @@ def to_int(value, default=None):
         return default
 
 
-def to_float(value, default=None):
+def parse_iso_date(date_str: str):
+    # expects YYYY-MM-DD
     try:
-        return float(value)
-    except (TypeError, ValueError):
-        return default
-
-
-def is_valid_email(email: str) -> bool:
-    return bool(re.match(r"^[^\s@]+@[^\s@]+\.[^\s@]+$", email or ""))
-
-
-def clean_text(value: str, max_len: int = 255) -> str:
-    return (value or "").strip()[:max_len]
+        return datetime.strptime(date_str.strip(), "%Y-%m-%d").date()
+    except Exception:
+        return None
 
 
 def get_all_active_products():
@@ -237,7 +221,7 @@ def get_product_by_db_id(product_db_id: int):
     conn = get_db_connection()
     row = conn.execute(
         """
-        SELECT id, source_id, name, category, target_gender, price, image_path
+        SELECT id, name, category, target_gender, price, image_path
         FROM products
         WHERE id = ? AND is_active = 1
         """,
@@ -288,27 +272,30 @@ def require_admin():
     return session.get("is_admin", False) is True
 
 
+# ----------------------------
+# Export
+# ----------------------------
 def export_all_tables_to_excel() -> Path:
     conn = get_db_connection()
     cur = conn.cursor()
 
-    tables = ["participants", "context_inputs", "products", "orders", "order_items", "feedback"]
+    tables = ["participants", "products", "orders", "order_items"]
 
     wb = Workbook()
-    first_sheet = True
+    first = True
 
     for table in tables:
         cur.execute(f"SELECT * FROM {table}")
         rows = cur.fetchall()
         headers = [d[0] for d in cur.description]
 
-        ws = wb.active if first_sheet else wb.create_sheet(title=table)
+        ws = wb.active if first else wb.create_sheet(title=table)
         ws.title = table
-        first_sheet = False
+        first = False
 
         ws.append(headers)
-        for row in rows:
-            ws.append([row[h] for h in headers])
+        for r in rows:
+            ws.append([r[h] for h in headers])
 
     conn.close()
 
@@ -318,71 +305,9 @@ def export_all_tables_to_excel() -> Path:
     return out_path
 
 
-def export_master_to_excel() -> Path:
-    conn = get_db_connection()
-    cur = conn.cursor()
-
-    query = """
-    SELECT
-        p.id AS participant_id,
-        p.participant_code,
-        p.full_name,
-        p.age,
-        p.email,
-        p.phone,
-        p.gender,
-        p.ethnicity,
-        p.consent,
-        p.created_at AS participant_created_at,
-        c.temperature,
-        c.wind_speed,
-        c.humidity,
-        c.weather_condition,
-        c.mood,
-        c.created_at AS context_created_at,
-        o.total_spent,
-        o.remaining_credit,
-        o.created_at AS order_created_at,
-        COALESCE(oi_summary.total_items, 0) AS total_items_in_cart,
-        COALESCE(oi_summary.total_quantity, 0) AS total_quantity_selected,
-        f.liking_score,
-        f.relevance_score,
-        f.ease_of_use_score,
-        f.comments,
-        f.created_at AS feedback_created_at
-    FROM participants p
-    LEFT JOIN context_inputs c ON c.participant_id = p.id
-    LEFT JOIN orders o ON o.participant_id = p.id
-    LEFT JOIN (
-        SELECT
-            o2.participant_id AS participant_id,
-            COUNT(oi.id) AS total_items,
-            COALESCE(SUM(oi.quantity), 0) AS total_quantity
-        FROM orders o2
-        LEFT JOIN order_items oi ON oi.order_id = o2.id
-        GROUP BY o2.participant_id
-    ) oi_summary ON oi_summary.participant_id = p.id
-    LEFT JOIN feedback f ON f.participant_id = p.id
-    ORDER BY p.id ASC
-    """
-    cur.execute(query)
-    rows = cur.fetchall()
-    headers = [d[0] for d in cur.description]
-    conn.close()
-
-    wb = Workbook()
-    ws = wb.active
-    ws.title = "research_master"
-    ws.append(headers)
-    for row in rows:
-        ws.append([row[h] for h in headers])
-
-    filename = f"research_master_{datetime.utcnow().strftime('%Y%m%d_%H%M%S')}.xlsx"
-    out_path = EXPORTS_DIR / filename
-    wb.save(out_path)
-    return out_path
-
-
+# ----------------------------
+# Routes
+# ----------------------------
 @app.route("/")
 def home():
     return redirect(url_for("page1_participant"))
@@ -394,32 +319,21 @@ def start_new_response():
     return redirect(url_for("page1_participant"))
 
 
+# Page 1 (Simplified input page)
 @app.route("/page1", methods=["GET", "POST"])
 def page1_participant():
     if request.method == "POST":
-        if session.get("is_completed"):
-            session.clear()
-
         full_name = clean_text(request.form.get("full_name"), 120)
-        age = to_int(request.form.get("age"))
-        email = clean_text(request.form.get("email"), 120)
-        phone = clean_text(request.form.get("phone"), 40)
-        gender = clean_text(request.form.get("gender"), 40)
-        ethnicity = clean_text(request.form.get("ethnicity"), 80)
-        consent = 1 if request.form.get("consent") == "on" else 0
+        id_number = clean_text(request.form.get("id_number"), 60)
+        weather_condition = clean_text(request.form.get("weather_condition"), 20).lower()
 
-        if not full_name or age is None or not email:
-            flash("Please fill in name, age, and email.", "error")
-            return render_template("page1_participant.html")
-        if age < 10 or age > 100:
-            flash("Please provide a valid age between 10 and 100.", "error")
-            return render_template("page1_participant.html")
-        if not is_valid_email(email):
-            flash("Please provide a valid email address.", "error")
-            return render_template("page1_participant.html")
-        if consent != 1:
-            flash("Consent is required to continue.", "error")
-            return render_template("page1_participant.html")
+        if not full_name or not id_number:
+            flash("Please enter your name and ID number.", "error")
+            return render_template("page1_participant.html", weather_options=app.config["WEATHER_OPTIONS"])
+
+        if weather_condition not in app.config["WEATHER_OPTIONS"]:
+            flash("Please select a valid weather condition.", "error")
+            return render_template("page1_participant.html", weather_options=app.config["WEATHER_OPTIONS"])
 
         participant_code = generate_participant_code()
         created_at = datetime.utcnow().isoformat()
@@ -428,88 +342,38 @@ def page1_participant():
         cur = conn.cursor()
         cur.execute(
             """
-            INSERT INTO participants
-            (participant_code, full_name, age, email, phone, gender, ethnicity, consent, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO participants (participant_code, full_name, id_number, weather_condition, created_at)
+            VALUES (?, ?, ?, ?, ?)
             """,
-            (participant_code, full_name, age, email, phone, gender, ethnicity, consent, created_at),
+            (participant_code, full_name, id_number, weather_condition, created_at),
         )
         participant_id = cur.lastrowid
         conn.commit()
         conn.close()
 
+        session.clear()
         session["participant_id"] = participant_id
         session["participant_code"] = participant_code
-        session["is_completed"] = False
-        session["checked_out"] = False
+        session["weather_condition"] = weather_condition
         session["cart"] = {}
 
-        return redirect(url_for("page2_context"))
-
-    return render_template("page1_participant.html")
-
-
-@app.route("/page2", methods=["GET", "POST"])
-def page2_context():
-    if "participant_id" not in session:
-        flash("Please start from Page 1.", "error")
-        return redirect(url_for("page1_participant"))
-
-    if request.method == "POST":
-        temperature = to_float(request.form.get("temperature"))
-        wind_speed = to_float(request.form.get("wind_speed"))
-        humidity = to_float(request.form.get("humidity"))
-        weather_condition = clean_text(request.form.get("weather_condition"), 20).lower()
-        mood = clean_text(request.form.get("mood"), 120)
-
-        allowed_weather = {"normal", "sunny", "cold", "snow", "windy", "raining"}
-        if weather_condition not in allowed_weather:
-            flash("Please select a valid weather condition.", "error")
-            return render_template("page2_context.html")
-
-        created_at = datetime.utcnow().isoformat()
-
-        conn = get_db_connection()
-        cur = conn.cursor()
-        cur.execute("SELECT id FROM context_inputs WHERE participant_id = ?", (session["participant_id"],))
-        existing = cur.fetchone()
-
-        if existing:
-            cur.execute(
-                """
-                UPDATE context_inputs
-                SET temperature=?, wind_speed=?, humidity=?, weather_condition=?, mood=?, created_at=?
-                WHERE participant_id=?
-                """,
-                (temperature, wind_speed, humidity, weather_condition, mood, created_at, session["participant_id"]),
-            )
-        else:
-            cur.execute(
-                """
-                INSERT INTO context_inputs
-                (participant_id, temperature, wind_speed, humidity, weather_condition, mood, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
-                """,
-                (session["participant_id"], temperature, wind_speed, humidity, weather_condition, mood, created_at),
-            )
-
-        conn.commit()
-        conn.close()
-
-        session["weather_condition"] = weather_condition
         return redirect(url_for("page3_shop"))
 
-    return render_template("page2_context.html")
+    return render_template("page1_participant.html", weather_options=app.config["WEATHER_OPTIONS"])
 
 
+# Page 3 (Shopping page)
 @app.route("/page3", methods=["GET"])
 def page3_shop():
     if "participant_id" not in session:
-        flash("Please start from Page 1.", "error")
+        flash("Please start from Start page.", "error")
         return redirect(url_for("page1_participant"))
 
     products = get_all_active_products()
     cart_items, total, remaining = build_cart_details()
+
+    weather = session.get("weather_condition", "spring")
+    youtube_url = app.config["WEATHER_YOUTUBE"].get(weather, "")
 
     return render_template(
         "page3_shop.html",
@@ -518,18 +382,22 @@ def page3_shop():
         total=total,
         remaining=remaining,
         credit=app.config["STARTING_CREDIT"],
-        weather=session.get("weather_condition", "normal"),
+        weather=weather,
+        youtube_url=youtube_url,
     )
 
 
 @app.route("/page3/add/<int:product_id>", methods=["POST"])
 def add_to_cart(product_id):
     if "participant_id" not in session:
-        flash("Please start from Page 1.", "error")
+        flash("Please start from Start page.", "error")
         return redirect(url_for("page1_participant"))
 
     quantity = to_int(request.form.get("quantity"), 1)
-    quantity = max(1, min(10, quantity if quantity is not None else 1))
+    if quantity is None or quantity < 1:
+        quantity = 1
+    if quantity > 10:
+        quantity = 10
 
     product = get_product_by_db_id(product_id)
     if not product:
@@ -557,7 +425,7 @@ def add_to_cart(product_id):
 @app.route("/page3/remove/<int:product_id>", methods=["POST"])
 def remove_from_cart(product_id):
     if "participant_id" not in session:
-        flash("Please start from Page 1.", "error")
+        flash("Please start from Start page.", "error")
         return redirect(url_for("page1_participant"))
 
     cart = session.get("cart", {})
@@ -567,119 +435,80 @@ def remove_from_cart(product_id):
     return redirect(url_for("page3_shop"))
 
 
+# Checkout & complete -> Thank you
 @app.route("/page3/checkout", methods=["POST"])
 def checkout():
     if "participant_id" not in session:
-        flash("Please start from Page 1.", "error")
+        flash("Please start from Start page.", "error")
         return redirect(url_for("page1_participant"))
 
     cart_items, total, remaining = build_cart_details()
     if not cart_items:
         flash("Your cart is empty.", "error")
         return redirect(url_for("page3_shop"))
-    if total > app.config["STARTING_CREDIT"]:
-        flash("Total exceeds credit limit.", "error")
-        return redirect(url_for("page3_shop"))
 
     created_at = datetime.utcnow().isoformat()
+
     conn = get_db_connection()
     cur = conn.cursor()
 
-    cur.execute("SELECT id FROM orders WHERE participant_id = ?", (session["participant_id"],))
-    existing_order = cur.fetchone()
-
-    if existing_order:
-        order_id = existing_order["id"]
-        cur.execute(
-            "UPDATE orders SET total_spent=?, remaining_credit=?, created_at=? WHERE id=?",
-            (total, remaining, created_at, order_id),
-        )
-        cur.execute("DELETE FROM order_items WHERE order_id = ?", (order_id,))
-    else:
-        cur.execute(
-            "INSERT INTO orders (participant_id, total_spent, remaining_credit, created_at) VALUES (?, ?, ?, ?)",
-            (session["participant_id"], total, remaining, created_at),
-        )
-        order_id = cur.lastrowid
+    cur.execute(
+        """
+        INSERT INTO orders (participant_id, total_spent, remaining_credit, created_at)
+        VALUES (?, ?, ?, ?)
+        """,
+        (session["participant_id"], total, remaining, created_at),
+    )
+    order_id = cur.lastrowid
 
     for item in cart_items:
         cur.execute(
-            "INSERT INTO order_items (order_id, product_id, quantity, unit_price, created_at) VALUES (?, ?, ?, ?, ?)",
+            """
+            INSERT INTO order_items (order_id, product_id, quantity, unit_price, created_at)
+            VALUES (?, ?, ?, ?, ?)
+            """,
             (order_id, item["product_id"], item["quantity"], item["price"], created_at),
         )
 
     conn.commit()
     conn.close()
 
-    session["checked_out"] = True
-    return redirect(url_for("page4_feedback"))
-
-
-@app.route("/page4", methods=["GET", "POST"])
-def page4_feedback():
-    if "participant_id" not in session:
-        flash("Please start from Page 1.", "error")
-        return redirect(url_for("page1_participant"))
-    if not session.get("checked_out"):
-        flash("Please complete checkout on Page 3 before feedback.", "error")
-        return redirect(url_for("page3_shop"))
-
-    if request.method == "POST":
-        liking_score = to_int(request.form.get("liking_score"))
-        relevance_score = to_int(request.form.get("relevance_score"))
-        ease_of_use_score = to_int(request.form.get("ease_of_use_score"))
-        comments = clean_text(request.form.get("comments"), 2000)
-        created_at = datetime.utcnow().isoformat()
-
-        if any(v is None for v in [liking_score, relevance_score, ease_of_use_score]):
-            flash("Please answer all required rating questions.", "error")
-            return render_template("page4_feedback.html")
-
-        conn = get_db_connection()
-        cur = conn.cursor()
-        cur.execute("SELECT id FROM feedback WHERE participant_id = ?", (session["participant_id"],))
-        existing = cur.fetchone()
-
-        if existing:
-            cur.execute(
-                """
-                UPDATE feedback
-                SET liking_score=?, relevance_score=?, ease_of_use_score=?, comments=?, created_at=?
-                WHERE participant_id=?
-                """,
-                (liking_score, relevance_score, ease_of_use_score, comments, created_at, session["participant_id"]),
-            )
-        else:
-            cur.execute(
-                """
-                INSERT INTO feedback (participant_id, liking_score, relevance_score, ease_of_use_score, comments, created_at)
-                VALUES (?, ?, ?, ?, ?, ?)
-                """,
-                (session["participant_id"], liking_score, relevance_score, ease_of_use_score, comments, created_at),
-            )
-
-        conn.commit()
-        conn.close()
-        session["is_completed"] = True
-        return redirect(url_for("thank_you"))
-
-    return render_template("page4_feedback.html")
+    return redirect(url_for("thank_you"))
 
 
 @app.route("/thank-you")
 def thank_you():
-    return render_template("thank_you.html")
+    return render_template("thank_you.html", participant_code=session.get("participant_code"))
 
 
+# ----------------------------
+# Admin
+# ----------------------------
 @app.route("/admin/login", methods=["GET", "POST"])
 def admin_login():
     if request.method == "POST":
-        if request.form.get("password", "") == app.config["ADMIN_EXPORT_PASSWORD"]:
+        password = request.form.get("password", "")
+        if password == app.config["ADMIN_EXPORT_PASSWORD"]:
             session["is_admin"] = True
             flash("Admin login successful.", "success")
-            return redirect(url_for("admin_export_excel"))
+            return redirect(url_for("admin_data"))
         flash("Invalid password.", "error")
     return render_template("admin_login.html")
+
+
+@app.route("/admin/logout")
+def admin_logout():
+    session.pop("is_admin", None)
+    flash("Logged out.", "success")
+    return redirect(url_for("home"))
+
+
+@app.route("/admin/data")
+def admin_data():
+    if not require_admin():
+        flash("Admin login required.", "error")
+        return redirect(url_for("admin_login"))
+    return render_template("admin_data.html")
 
 
 @app.route("/admin/export/excel")
@@ -687,23 +516,136 @@ def admin_export_excel():
     if not require_admin():
         flash("Admin login required.", "error")
         return redirect(url_for("admin_login"))
-    p = export_all_tables_to_excel()
+
+    export_path = export_all_tables_to_excel()
     return send_file(
-        p, as_attachment=True, download_name=p.name,
+        export_path,
+        as_attachment=True,
+        download_name=export_path.name,
         mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     )
 
 
-@app.route("/admin/export/master")
-def admin_export_master():
+@app.route("/admin/delete-participant", methods=["POST"])
+def admin_delete_participant():
     if not require_admin():
         flash("Admin login required.", "error")
         return redirect(url_for("admin_login"))
-    p = export_master_to_excel()
-    return send_file(
-        p, as_attachment=True, download_name=p.name,
-        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+
+    key = clean_text(request.form.get("delete_key"), 80)
+    if not key:
+        flash("Please enter a participant code or ID number.", "error")
+        return redirect(url_for("admin_data"))
+
+    conn = get_db_connection()
+    cur = conn.cursor()
+
+    # Find participant by participant_code OR id_number
+    cur.execute(
+        """
+        SELECT id FROM participants
+        WHERE participant_code = ? OR id_number = ?
+        """,
+        (key, key),
     )
+    row = cur.fetchone()
+    if not row:
+        conn.close()
+        flash("No participant found for that code/ID.", "error")
+        return redirect(url_for("admin_data"))
+
+    participant_id = row["id"]
+
+    # Delete order_items -> orders -> participant
+    cur.execute("SELECT id FROM orders WHERE participant_id = ?", (participant_id,))
+    order_ids = [r["id"] for r in cur.fetchall()]
+
+    for oid in order_ids:
+        cur.execute("DELETE FROM order_items WHERE order_id = ?", (oid,))
+
+    cur.execute("DELETE FROM orders WHERE participant_id = ?", (participant_id,))
+    cur.execute("DELETE FROM participants WHERE id = ?", (participant_id,))
+
+    conn.commit()
+    conn.close()
+
+    flash("Participant data deleted successfully.", "success")
+    return redirect(url_for("admin_data"))
+
+
+@app.route("/admin/delete-by-date", methods=["POST"])
+def admin_delete_by_date():
+    if not require_admin():
+        flash("Admin login required.", "error")
+        return redirect(url_for("admin_login"))
+
+    start_str = clean_text(request.form.get("start_date"), 20)
+    end_str = clean_text(request.form.get("end_date"), 20)
+
+    start_d = parse_iso_date(start_str)
+    end_d = parse_iso_date(end_str)
+
+    if not start_d or not end_d:
+        flash("Dates must be in YYYY-MM-DD format.", "error")
+        return redirect(url_for("admin_data"))
+    if end_d < start_d:
+        flash("End date must be after start date.", "error")
+        return redirect(url_for("admin_data"))
+
+    start_dt = datetime.combine(start_d, datetime.min.time()).isoformat()
+    end_dt = datetime.combine(end_d, datetime.max.time()).isoformat()
+
+    conn = get_db_connection()
+    cur = conn.cursor()
+
+    cur.execute(
+        """
+        SELECT id FROM participants
+        WHERE created_at >= ? AND created_at <= ?
+        """,
+        (start_dt, end_dt),
+    )
+    participants = [r["id"] for r in cur.fetchall()]
+
+    deleted_count = 0
+
+    for pid in participants:
+        cur.execute("SELECT id FROM orders WHERE participant_id = ?", (pid,))
+        order_ids = [r["id"] for r in cur.fetchall()]
+        for oid in order_ids:
+            cur.execute("DELETE FROM order_items WHERE order_id = ?", (oid,))
+        cur.execute("DELETE FROM orders WHERE participant_id = ?", (pid,))
+        cur.execute("DELETE FROM participants WHERE id = ?", (pid,))
+        deleted_count += 1
+
+    conn.commit()
+    conn.close()
+
+    flash(f"Deleted {deleted_count} participant record(s) in the date range.", "success")
+    return redirect(url_for("admin_data"))
+
+
+@app.route("/admin/reset-all", methods=["POST"])
+def admin_reset_all():
+    if not require_admin():
+        flash("Admin login required.", "error")
+        return redirect(url_for("admin_login"))
+
+    confirm = clean_text(request.form.get("confirm_text"), 30)
+    if confirm != "DELETE ALL":
+        flash("Confirmation text did not match. Nothing deleted.", "error")
+        return redirect(url_for("admin_data"))
+
+    conn = get_db_connection()
+    cur = conn.cursor()
+    cur.execute("DELETE FROM order_items")
+    cur.execute("DELETE FROM orders")
+    cur.execute("DELETE FROM participants")
+    conn.commit()
+    conn.close()
+
+    flash("Database reset complete (all participant/order data deleted).", "success")
+    return redirect(url_for("admin_data"))
 
 
 @app.route("/health")
@@ -712,4 +654,4 @@ def health():
 
 
 if __name__ == "__main__":
-    app.run(debug=True)
+    app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 5000)), debug=True)

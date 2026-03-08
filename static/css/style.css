@@ -228,3 +228,52 @@ hr {
   background: #dcfce7;
   color: #166534;
 }
+/* ---- Video background (Page 3) ---- */
+.video-bg {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+}
+
+.video-bg iframe {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 120vw;
+  height: 120vh;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+
+.video-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  background: rgba(0, 0, 0, 0.45);
+}
+
+.video-card {
+  position: relative;
+  z-index: 2;
+  background: rgba(248, 250, 252, 0.92);
+  backdrop-filter: blur(2px);
+}
+
+.video-topbar {
+  display: flex;
+  justify-content: space-between;
+  gap: 18px;
+  flex-wrap: wrap;
+  align-items: flex-start;
+}
+
+.sound-box {
+  text-align: right;
+  min-width: 240px;
+}
+
+.small-note {
+  font-size: 14px;
+  margin-top: 6px;
+}

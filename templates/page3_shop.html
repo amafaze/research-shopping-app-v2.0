@@ -1,70 +1,123 @@
 {% extends "base.html" %}
-{% block title %}Page 3 - Shopping Task{% endblock %}
+{% block title %}Shopping{% endblock %}
 
 {% block content %}
-<section class="card weather-card weather-{{ weather }}">
 
-  <div class="content-layer">
-    <h2>Page 3: Shopping Task</h2>
-    <p><strong>Available credit:</strong> ${{ "%.2f"|format(credit) }}</p>
-    <p><strong>Weather selected:</strong> {{ weather|capitalize }}</p>
+<!-- Fixed video background -->
+<div class="video-bg">
+  {% if youtube_url %}
+    <!-- Use embed URL in template so you can paste normal YouTube links in app.py -->
+    {% set vid = youtube_url.split('v=')[-1].split('&')[0] %}
+    <iframe
+      id="weatherVideo"
+      src="https://www.youtube.com/embed/{{ vid }}?autoplay=1&mute=1&loop=1&playlist={{ vid }}&controls=0&modestbranding=1&rel=0&playsinline=1"
+      title="Weather background"
+      frameborder="0"
+      allow="autoplay; encrypted-media"
+      allowfullscreen
+    ></iframe>
+  {% endif %}
+</div>
 
-    <hr>
+<!-- Dark overlay to keep content readable -->
+<div class="video-overlay"></div>
 
-    <h3>Products (Top Wear)</h3>
-    <div class="product-grid">
-      {% for p in products %}
-      <div class="product-card">
-        <img
-            src="{{ url_for('static', filename=(p['image_path'] if p['image_path'] else 'img/products/placeholder.jpg')) }}"
-            alt="{{ p['name'] }}"
-            class="product-image"
-            onerror="this.onerror=null;this.src='/static/img/products/placeholder.jpg';"
-        />
+<!-- Page content over the video -->
+<section class="card video-card">
+  <div class="video-topbar">
+    <div>
+      <h2>Shopping Task</h2>
+      <p><strong>Available credit:</strong> ${{ "%.2f"|format(credit) }}</p>
+      <p><strong>Weather selected:</strong> {{ weather|capitalize }}</p>
+    </div>
 
-        <h4>{{ p["name"] }}</h4>
-        <p class="muted">{{ p["category"] }} • {{ p["target_gender"] }}</p>
-        <p><strong>${{ "%.2f"|format(p["price"]) }}</strong></p>
+    <!-- Enable sound button -->
+    <div class="sound-box">
+      <button type="button" id="enableSoundBtn">▶ Enable Weather Sound</button>
+      <div class="muted small-note">
+        Browsers require a click to enable sound.
+      </div>
+    </div>
+  </div>
 
-        <form method="POST" action="{{ url_for('add_to_cart', product_id=p['id']) }}">
-          <label for="q{{ p['id'] }}">Qty</label>
-          <input id="q{{ p['id'] }}" type="number" name="quantity" min="1" max="10" value="1">
-          <button type="submit">Add to cart</button>
-        </form>
+  <hr>
+
+  <h3>Products (Top Wear)</h3>
+  <div class="product-grid">
+    {% for p in products %}
+    <div class="product-card">
+      <img
+        src="{{ url_for('static', filename=(p['image_path'] if p['image_path'] else 'img/products/placeholder.jpg')) }}"
+        alt="{{ p['name'] }}"
+        class="product-image"
+        onerror="this.onerror=null;this.src='/static/img/products/placeholder.jpg';"
+      />
+
+      <h4>{{ p["name"] }}</h4>
+      <p class="muted">{{ p["category"] }} • {{ p["target_gender"] }}</p>
+      <p><strong>${{ "%.2f"|format(p["price"]) }}</strong></p>
+
+      <form method="POST" action="{{ url_for('add_to_cart', product_id=p['id']) }}">
+        <label for="q{{ p['id'] }}">Qty</label>
+        <input id="q{{ p['id'] }}" type="number" name="quantity" min="1" max="10" value="1">
+        <button type="submit">Add to cart</button>
+      </form>
+    </div>
+    {% endfor %}
+  </div>
+
+  <hr>
+
+  <h3>Cart</h3>
+  {% if cart_items %}
+    <div class="cart-list">
+      {% for item in cart_items %}
+      <div class="cart-item">
+        <div>
+          <strong>{{ item.name }}</strong><br>
+          <span class="muted">Qty: {{ item.quantity }} • ${{ "%.2f"|format(item.price) }} each</span>
+        </div>
+        <div style="text-align:right;">
+          <strong>${{ "%.2f"|format(item.subtotal) }}</strong>
+          <form method="POST" action="{{ url_for('remove_from_cart', product_id=item.product_id) }}" style="margin-top:6px;">
+            <button type="submit" class="btn-danger">Remove</button>
+          </form>
+        </div>
       </div>
       {% endfor %}
     </div>
 
-    <hr>
+    <p><strong>Total:</strong> ${{ "%.2f"|format(total) }}</p>
+    <p><strong>Remaining credit:</strong> ${{ "%.2f"|format(remaining) }}</p>
 
-    <h3>Cart</h3>
-    {% if cart_items %}
-      <div class="cart-list">
-        {% for item in cart_items %}
-        <div class="cart-item">
-          <div>
-            <strong>{{ item.name }}</strong><br>
-            <span class="muted">{{ item.category }} • Qty: {{ item.quantity }} • ${{ "%.2f"|format(item.price) }} each</span>
-          </div>
-          <div style="text-align:right;">
-            <strong>${{ "%.2f"|format(item.subtotal) }}</strong>
-            <form method="POST" action="{{ url_for('remove_from_cart', product_id=item.product_id) }}" style="margin-top:6px;">
-              <button type="submit" class="btn-danger">Remove</button>
-            </form>
-          </div>
-        </div>
-        {% endfor %}
-      </div>
-
-      <p><strong>Total:</strong> ${{ "%.2f"|format(total) }}</p>
-      <p><strong>Remaining credit:</strong> ${{ "%.2f"|format(remaining) }}</p>
-
-      <form method="POST" action="{{ url_for('checkout') }}">
-        <button type="submit">Check Out → Page 4</button>
-      </form>
-    {% else %}
-      <p>Your cart is empty.</p>
-    {% endif %}
-  </div>
+    <form method="POST" action="{{ url_for('checkout') }}">
+      <button type="submit">Check Out & Complete</button>
+    </form>
+  {% else %}
+    <p>Your cart is empty.</p>
+    <p class="muted">Add items to cart to enable checkout.</p>
+  {% endif %}
 </section>
+
+<script>
+  // Enable sound after user click (browser policy)
+  const btn = document.getElementById("enableSoundBtn");
+  const iframe = document.getElementById("weatherVideo");
+
+  btn?.addEventListener("click", () => {
+    if (!iframe) return;
+
+    // Replace mute=1 with mute=0 (forces reload of iframe)
+    const src = iframe.getAttribute("src");
+    if (!src) return;
+
+    const newSrc = src.replace("mute=1", "mute=0");
+    iframe.setAttribute("src", newSrc);
+
+    btn.textContent = "🔊 Sound Enabled";
+    btn.disabled = true;
+    btn.style.opacity = "0.85";
+  });
+</script>
+
 {% endblock %}

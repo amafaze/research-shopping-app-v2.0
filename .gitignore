@@ -16,5 +16,5 @@ Thumbs.db
 .vscode/
 
 # Runtime artifacts
-instance/app.db
-exports/*.xlsx
+instance/
+exports/
